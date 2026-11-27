@@ -60,5 +60,38 @@
         "quantidade": 1
       }
     ]
+  },
+  {
+    "id_pedido": 3,
+    "perfil": "Aluno",
+    "nome_usuario": "Erika Fernanda",
+    "email": "erika@gmail.com",
+    "ra_id_codigo": "1234567",
+    "codigo_interno": "ALUNO-1234567-71D4",
+    "valor_total": 22.5,
+    "metodo_pagamento": "Dinheiro em espécie",
+    "status": "retirada_parcial",
+    "itens": [
+      {
+        "id_item": 1,
+        "nome": "Prato do Dia",
+        "preco": 12.5,
+        "quantidade": 1,
+        "entregue": true
+      },
+      {
+        "id_item": 5,
+        "nome": "Salgados Fritos",
+        "preco": 5.0,
+        "quantidade": 1
+      },
+      {
+        "id_item": 9,
+        "nome": "Refrigerante Lata (Coca, Fanta, Guaraná)",
+        "preco": 5.0,
+        "quantidade": 1,
+        "entregue": true
+      }
+    ]
   }
 ]

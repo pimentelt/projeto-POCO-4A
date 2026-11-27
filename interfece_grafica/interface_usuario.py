@@ -1,7 +1,8 @@
 """@file interface_usuario.py
 @brief Interface gráfica exclusiva do Usuário do Sistema Digital do RU (UTFPR).
-@details Registra as compras em arquivo JSON ('pedidos_sessao.json') e exibe
-         o Nome do Usuário e seu RA / ID / Código Externo.
+@details Registra as compras em arquivo JSON ('pedidos_sessao.json'), exibe
+         o Nome do Usuário e seu RA / ID / Código Externo, e separa as formas
+         de pagamento entre Cartão de Débito e Cartão de Crédito.
 """
 
 import json
@@ -21,6 +22,13 @@ from back_end.pedidos import MetodoPagamento, Pedido, criar_cardapio_padrao
 from back_end.usuarios import Aluno, Externo, Servidor, Usuario
 
 ARQUIVO_JSON = os.path.join(RAIZ_PROJETO, "pedidos_sessao.json")
+
+OPCOES_PAGAMENTO_TELA = (
+    MetodoPagamento.DINHEIRO_ESPECIE.value,
+    MetodoPagamento.PIX.value,
+    "Cartão de Débito",
+    "Cartão de Crédito",
+)
 
 
 class TelaUsuarioRU(tk.Tk):
@@ -73,7 +81,7 @@ class TelaUsuarioRU(tk.Tk):
         except ValueError:
             return 1
 
-    def _registrar_compra_json(self, pedido: Pedido, metodo: MetodoPagamento) -> None:
+    def _registrar_compra_json(self, pedido: Pedido, texto_metodo_escolhido: str) -> None:
         """@brief Salva a compra concluída no arquivo JSON compartilhado com o Caixa."""
         registros = self._ler_registros_json()
 
@@ -85,7 +93,7 @@ class TelaUsuarioRU(tk.Tk):
             "ra_id_codigo": pedido.usuario.identificador,
             "codigo_interno": pedido.codigo_retirada,
             "valor_total": pedido.valor_total,
-            "metodo_pagamento": metodo.value,
+            "metodo_pagamento": texto_metodo_escolhido,
             "status": "aguardando_retirada",
             "itens": [
                 {
@@ -93,6 +101,7 @@ class TelaUsuarioRU(tk.Tk):
                     "nome": item.nome,
                     "preco": item.preco,
                     "quantidade": qtd,
+                    "entregue": False,
                 }
                 for item, qtd in pedido.itens
             ],
@@ -312,9 +321,7 @@ class TelaUsuarioRU(tk.Tk):
         self.seletor_pagamento = tk.OptionMenu(
             quadro_pagamento,
             self.metodo_selecionado,
-            MetodoPagamento.DINHEIRO_ESPECIE.value,
-            MetodoPagamento.PIX.value,
-            MetodoPagamento.CARTAO.value,
+            *OPCOES_PAGAMENTO_TELA,
             command=self._ao_trocar_forma_pagamento,
         )
         self.seletor_pagamento.grid(row=0, column=1, sticky="ew", padx=(6, 0), pady=4)
@@ -479,6 +486,9 @@ class TelaUsuarioRU(tk.Tk):
             self.mostrar_erro(str(erro))
 
     def _obter_enum_pagamento(self, texto_metodo: str) -> MetodoPagamento:
+        """@brief Mapeia Débito e Crédito para MetodoPagamento.CARTAO no back_end."""
+        if texto_metodo in ("Cartão de Débito", "Cartão de Crédito"):
+            return MetodoPagamento.CARTAO
         for metodo in MetodoPagamento:
             if metodo.value == texto_metodo:
                 return metodo
@@ -497,12 +507,13 @@ class TelaUsuarioRU(tk.Tk):
             return
 
         try:
-            metodo_enum = self._obter_enum_pagamento(self.metodo_selecionado.get())
+            texto_metodo = self.metodo_selecionado.get()
+            metodo_enum = self._obter_enum_pagamento(texto_metodo)
             troco = self.caixa.registrar_pagamento_pedido(
                 self.pedido_atual, metodo_enum, valor_recebido
             )
 
-            self._registrar_compra_json(self.pedido_atual, metodo_enum)
+            self._registrar_compra_json(self.pedido_atual, texto_metodo)
             self._atualizar_resumo_pedido()
 
             tipo_id = self._rotulo_identificador_limpo()
@@ -522,14 +533,14 @@ class TelaUsuarioRU(tk.Tk):
 
             messagebox.showinfo(
                 "Pagamento Confirmado — RU UTFPR",
-                f"Pagamento via {metodo_enum.value} confirmado!{detalhe_troco}\n\n"
+                f"Pagamento via {texto_metodo} confirmado!{detalhe_troco}\n\n"
                 f"Usuário: {nome_usr}\n"
                 f"{tipo_id}: {ident_usr}\n"
                 f"Produtos Comprados: {codigos_itens}\n\n"
                 f"Dirija-se ao balcão e informe seu {tipo_id} ({ident_usr}) para retirar.",
             )
             self.rotulo_mensagem_sistema.config(
-                text=f"Compra salva! Usuário: {nome_usr} | {tipo_id}: {ident_usr} — pronto para retirada.",
+                text=f"Compra salva ({texto_metodo})! Usuário: {nome_usr} | {tipo_id}: {ident_usr} — pronto para retirada.",
                 fg="#006600",
             )
         except ValueError as erro:
