@@ -1,8 +1,8 @@
 """@file interface_caixa.py
 @brief Interface gráfica exclusiva do operador do Caixa do RU (UTFPR).
-@details Lê o código da compra ou o RA/ID/Código Externo do cliente, exibe o vínculo
-         cadastral, lista os produtos adquiridos, permite selecionar os itens entregues
-         e atualiza a fila de compras automaticamente a cada 15 segundos.
+@details Lê compras do arquivo JSON ('pedidos_sessao.json'), busca por
+         Nome ou RA/ID/Código Externo, permite selecionar os itens entregues
+         e atualiza o status no JSON e no CaixaRU.
 """
 
 import json
@@ -21,7 +21,7 @@ from back_end.caixa import CaixaRU
 from back_end.pedidos import ItemCardapio, MetodoPagamento, Pedido
 from back_end.usuarios import Aluno, Externo, Servidor, Usuario
 
-ARQUIVO_SINCRONIZACAO = os.path.join(RAIZ_PROJETO, "pedidos_sessao.json")
+ARQUIVO_JSON = os.path.join(RAIZ_PROJETO, "pedidos_sessao.json")
 INTERVALO_ATUALIZACAO_MS = 15000  # 15 segundos
 
 
@@ -54,11 +54,9 @@ class TelaCaixaRU(tk.Tk):
         self.bind("<Configure>", self._ao_redimensionar_janela)
 
     def _agendar_atualizacao_automatica(self) -> None:
-        """@brief Agenda a próxima leitura automática da fila de pedidos em 15 segundos."""
         self.after(INTERVALO_ATUALIZACAO_MS, self._executar_atualizacao_automatica)
 
     def _executar_atualizacao_automatica(self) -> None:
-        """@brief Atualiza a fila de compras sem interromper o pedido em conferência."""
         self.atualizar_fila_sessao(preservar_selecao=True)
         self._agendar_atualizacao_automatica()
 
@@ -128,10 +126,10 @@ class TelaCaixaRU(tk.Tk):
         container.pack(expand=True, fill="both")
         container.columnconfigure(0, weight=1)
 
-        # 1. LEITURA DO CÓDIGO DA COMPRA OU RA / ID / CÓDIGO EXTERNO
+        # 1. BUSCA POR NOME OU RA / ID / CÓDIGO EXTERNO
         quadro_leitura = tk.LabelFrame(
             container,
-            text=" 1. Leitura do Código da Compra ou RA / ID / Código Externo ",
+            text=" 1. Buscar Compra por RA / ID / Código Externo ou Nome ",
             font=("Arial", 10, "bold"),
             padx=12,
             pady=10,
@@ -141,7 +139,7 @@ class TelaCaixaRU(tk.Tk):
 
         tk.Label(
             quadro_leitura,
-            text="Código Compra / RA / ID:",
+            text="RA / ID / Código ou Nome:",
             font=("Arial", 9, "bold"),
         ).grid(row=0, column=0, sticky="w", pady=4)
 
@@ -152,7 +150,7 @@ class TelaCaixaRU(tk.Tk):
 
         self.botao_ler = tk.Button(
             quadro_leitura,
-            text="Ler / Buscar Compra",
+            text="Buscar Pedido",
             bg="#FFCC00",
             fg="#111111",
             font=("Arial", 9, "bold"),
@@ -161,10 +159,10 @@ class TelaCaixaRU(tk.Tk):
         )
         self.botao_ler.grid(row=0, column=2, sticky="e", pady=4)
 
-        # 2. VÍNCULO DO CLIENTE E PRODUTOS PARA ENTREGA
+        # 2. DADOS DO USUÁRIO E SELEÇÃO DE ITENS PARA ENTREGA
         quadro_conferencia = tk.LabelFrame(
             container,
-            text=" 2. Vínculo do Cliente e Seleção de Itens para Entrega ",
+            text=" 2. Dados do Usuário e Seleção de Itens para Entrega ",
             font=("Arial", 10, "bold"),
             padx=12,
             pady=10,
@@ -175,7 +173,7 @@ class TelaCaixaRU(tk.Tk):
 
         self.rotulo_vinculo = tk.Label(
             quadro_conferencia,
-            text="Aguardando leitura do código da compra ou seleção na fila abaixo...",
+            text="Selecione um pedido na lista abaixo ou busque pelo RA / ID / Nome...",
             font=("Arial", 9, "bold"),
             fg="#222222",
             anchor="w",
@@ -221,10 +219,10 @@ class TelaCaixaRU(tk.Tk):
         )
         self.botao_confirmar_entrega.pack(side="right")
 
-        # 3. FILA DE COMPRAS REGISTRADAS
+        # 3. FILA DE COMPRAS REGISTRADAS NO JSON
         quadro_fila = tk.LabelFrame(
             container,
-            text=" 3. Compras Recebidas no Sistema (Atualiza a cada 15s — Clique para conferir) ",
+            text=" 3. Compras Registradas (Atualiza a cada 15s — Clique para conferir) ",
             font=("Arial", 9, "bold"),
             padx=10,
             pady=6,
@@ -249,7 +247,7 @@ class TelaCaixaRU(tk.Tk):
 
         self.rotulo_status = tk.Label(
             painel_inferior,
-            text="Caixa pronto (sincronização automática a cada 15s). Leia o código da compra ou o RA/ID.",
+            text="Caixa pronto (JSON sincronizado a cada 15s). Busque pelo Nome ou RA / ID / Código.",
             fg="#333333",
             anchor="w",
             justify="left",
@@ -267,13 +265,19 @@ class TelaCaixaRU(tk.Tk):
         self.rotulo_titulo.config(wraplength=max(260, largura_atual - 40))
         self.rotulo_vinculo.config(wraplength=max(260, largura_atual - 80))
 
+    def _rotulo_tipo_identificador(self, perfil: str) -> str:
+        if perfil == "Aluno":
+            return "RA"
+        if perfil == "Servidor":
+            return "ID Servidor"
+        return "Código Externo"
+
     def _reconstruir_pedido_backend(self, registro: dict) -> Pedido:
-        """@brief Reconstrói o objeto Pedido da camada back_end a partir do registro da compra."""
-        dados_usr = registro["usuario"]
-        perfil = dados_usr["perfil"]
-        nome = dados_usr["nome"]
-        email = dados_usr["email"]
-        ident = dados_usr["identificador_bruto"]
+        """@brief Reconstrói o objeto Pedido do back_end sem gerar conflito de status."""
+        perfil = registro["perfil"]
+        nome = registro["nome_usuario"]
+        email = registro["email"]
+        ident = registro["ra_id_codigo"]
 
         usuario: Usuario
         if perfil == "Aluno":
@@ -284,7 +288,7 @@ class TelaCaixaRU(tk.Tk):
             usuario = Externo(nome, email, ident)
 
         pedido = Pedido(int(registro["id_pedido"]), usuario)
-        for item_dict in registro["itens"]:
+        for item_dict in registro.get("itens", []):
             item_obj = ItemCardapio(
                 int(item_dict["id_item"]),
                 item_dict["nome"],
@@ -292,31 +296,34 @@ class TelaCaixaRU(tk.Tk):
             )
             pedido.adicionar_item(item_obj, int(item_dict["quantidade"]))
 
-        pedido._codigo_retirada = registro["codigo_retirada"]
-        if registro["status"] in ("pago", "retirado", "aguardando_retirada"):
-            self.caixa.registrar_pagamento_pedido(
-                pedido, MetodoPagamento.PIX, pedido.valor_total
-            )
+        # Mantém o mesmo código gerado na compra para que CaixaRU valide corretamente
+        pedido._codigo_retirada = registro["codigo_interno"]
+        pedido.registrar_pagamento(MetodoPagamento.PIX)
+
         if registro["status"] == "retirado":
-            self.caixa.confirmar_retirada(pedido, pedido.codigo_retirada)
+            pedido.status = "retirado"
 
         return pedido
 
+    def _salvar_todos_registros_json(self) -> None:
+        """@brief Grava a lista atualizada de compras e retiradas no arquivo JSON."""
+        with open(ARQUIVO_JSON, mode="w", encoding="utf-8") as arq:
+            json.dump(self.registros_pedidos, arq, ensure_ascii=False, indent=2)
+
     def atualizar_fila_sessao(self, preservar_selecao: bool = False) -> None:
-        """@brief Carrega as compras registradas pela interface do Usuário."""
-        codigo_selecionado_antes = None
+        """@brief Carrega as compras do arquivo JSON."""
+        id_selecionado_antes = None
         if preservar_selecao:
             selecao_atual = self.lista_fila_compras.curselection()
             if selecao_atual and selecao_atual[0] < len(self.registros_pedidos):
-                codigo_selecionado_antes = self.registros_pedidos[selecao_atual[0]].get(
-                    "codigo_retirada"
-                )
+                id_selecionado_antes = self.registros_pedidos[selecao_atual[0]].get("id_pedido")
 
         self.registros_pedidos = []
-        if os.path.exists(ARQUIVO_SINCRONIZACAO):
+        if os.path.exists(ARQUIVO_JSON):
             try:
-                with open(ARQUIVO_SINCRONIZACAO, "r", encoding="utf-8") as arq:
-                    self.registros_pedidos = json.load(arq)
+                with open(ARQUIVO_JSON, mode="r", encoding="utf-8") as arq:
+                    dados = json.load(arq)
+                    self.registros_pedidos = dados if isinstance(dados, list) else []
             except (OSError, json.JSONDecodeError):
                 self.registros_pedidos = []
 
@@ -325,46 +332,47 @@ class TelaCaixaRU(tk.Tk):
 
         for idx, reg in enumerate(self.registros_pedidos):
             status_fmt = reg["status"].replace("_", " ").upper()
-            usr = reg["usuario"]
+            tipo_id = self._rotulo_tipo_identificador(reg["perfil"])
             self.lista_fila_compras.insert(
                 tk.END,
-                f"#{int(reg['id_pedido']):02d} | Cód: {reg['codigo_retirada']} | "
-                f"{usr['nome']} ({usr['vinculo']}) | R$ {reg['valor_total']:.2f} [{status_fmt}]",
+                f"#{int(reg['id_pedido']):02d} | {reg['nome_usuario']} "
+                f"({tipo_id}: {reg['ra_id_codigo']}) | "
+                f"R$ {float(reg['valor_total']):.2f} [{status_fmt}]",
             )
-            if codigo_selecionado_antes and reg.get("codigo_retirada") == codigo_selecionado_antes:
+            if id_selecionado_antes is not None and reg.get("id_pedido") == id_selecionado_antes:
                 indice_para_restaurar = idx
 
         if indice_para_restaurar is not None:
             self.lista_fila_compras.selection_set(indice_para_restaurar)
 
     def buscar_pedido(self) -> None:
-        """@brief Busca a compra pelo Código da Compra ou pelo RA / ID / Código Externo."""
+        """@brief Busca a compra pelo RA / ID / Código Externo ou pelo Nome do usuário."""
         self.atualizar_fila_sessao(preservar_selecao=True)
-        termo = self.campo_busca.get().strip().upper()
+        termo = self.campo_busca.get().strip().lower()
         if not termo:
-            self.mostrar_erro("Digite ou leia o Código da Compra ou o RA / ID / Código Externo.")
+            self.mostrar_erro("Digite o RA / ID / Código Externo ou o Nome do usuário.")
             return
 
         encontrado: dict | None = None
         for reg in reversed(self.registros_pedidos):
-            cod_compra = reg["codigo_retirada"].strip().upper()
-            vinculo = reg["usuario"]["vinculo"].strip().upper()
-            ident_bruto = reg["usuario"]["identificador_bruto"].strip().upper()
+            ra_id = str(reg["ra_id_codigo"]).strip().lower()
+            nome = str(reg["nome_usuario"]).strip().lower()
+            cod_interno = str(reg["codigo_interno"]).strip().lower()
 
-            if termo in (cod_compra, vinculo, ident_bruto):
+            if termo == ra_id or termo in nome or termo == cod_interno:
                 encontrado = reg
                 break
 
         if encontrado is None:
             self.mostrar_erro(
-                f"Nenhuma compra encontrada para '{termo}'. Confira o código ou o RA/ID."
+                f"Nenhuma compra encontrada para '{self.campo_busca.get().strip()}'."
             )
             return
 
         self._carregar_registro_na_tela(encontrado)
+        tipo_id = self._rotulo_tipo_identificador(encontrado["perfil"])
         self.rotulo_status.config(
-            text=f"Compra {encontrado['codigo_retirada']} carregada — "
-                 f"Vínculo: {encontrado['usuario']['vinculo']}.",
+            text=f"Pedido carregado: {encontrado['nome_usuario']} ({tipo_id}: {encontrado['ra_id_codigo']}).",
             fg="#006600",
         )
 
@@ -373,12 +381,12 @@ class TelaCaixaRU(tk.Tk):
         self.pedido_selecionado = self._reconstruir_pedido_backend(registro)
         self.itens_selecionados_entrega = set(range(len(self.pedido_selecionado.itens)))
 
-        usr = registro["usuario"]
+        tipo_id = self._rotulo_tipo_identificador(registro["perfil"])
         status_fmt = self.pedido_selecionado.status.replace("_", " ").upper()
         self.rotulo_vinculo.config(
             text=(
-                f"Cliente: {usr['nome']}  |  Vínculo: {usr['vinculo']}\n"
-                f"Código da Compra: {registro['codigo_retirada']}  |  "
+                f"Usuário: {registro['nome_usuario']}  |  "
+                f"{tipo_id}: {registro['ra_id_codigo']}  |  Perfil: {registro['perfil']}\n"
                 f"Total: R$ {self.pedido_selecionado.valor_total:.2f}  |  Status: {status_fmt}"
             ),
             fg="#0D47A1",
@@ -435,7 +443,7 @@ class TelaCaixaRU(tk.Tk):
             return
         reg = self.registros_pedidos[selecao[0]]
         self.campo_busca.delete(0, tk.END)
-        self.campo_busca.insert(0, reg["codigo_retirada"])
+        self.campo_busca.insert(0, str(reg["ra_id_codigo"]))
         self._carregar_registro_na_tela(reg)
 
     def confirmar_entrega(self) -> None:
@@ -443,6 +451,10 @@ class TelaCaixaRU(tk.Tk):
             self.buscar_pedido()
             if self.pedido_selecionado is None or self.registro_atual is None:
                 return
+
+        if self.pedido_selecionado.status == "retirado":
+            self.mostrar_erro("Este pedido já foi retirado anteriormente.")
+            return
 
         if not self.itens_selecionados_entrega:
             self.mostrar_erro("Marque pelo menos um item da compra para entregar ao cliente.")
@@ -452,29 +464,27 @@ class TelaCaixaRU(tk.Tk):
             prosseguir = messagebox.askyesno(
                 "Entrega Parcial",
                 f"Apenas {len(self.itens_selecionados_entrega)} de {len(self.pedido_selecionado.itens)} "
-                f"item(ns) foram marcados.\nDeseja confirmar a baixa e entrega agora?",
+                f"item(ns) foram marcados.\nDeseja confirmar a entrega agora?",
             )
             if not prosseguir:
                 return
 
-        codigo_informado = (
-            self.campo_busca.get().strip() or self.pedido_selecionado.codigo_retirada
-        )
-        if codigo_informado.upper() != self.pedido_selecionado.codigo_retirada.upper():
-            codigo_informado = self.pedido_selecionado.codigo_retirada
-
         try:
-            self.caixa.confirmar_retirada(self.pedido_selecionado, codigo_informado)
+            # Valida usando o código interno vinculado ao Pedido no back_end
+            self.caixa.confirmar_retirada(
+                self.pedido_selecionado, self.pedido_selecionado.codigo_retirada
+            )
 
+            # Atualiza o status no JSON
             for reg in self.registros_pedidos:
-                if reg["codigo_retirada"] == self.pedido_selecionado.codigo_retirada:
-                    reg["status"] = self.pedido_selecionado.status
-            with open(ARQUIVO_SINCRONIZACAO, "w", encoding="utf-8") as arq:
-                json.dump(self.registros_pedidos, arq, ensure_ascii=False, indent=2)
+                if reg["id_pedido"] == self.registro_atual["id_pedido"]:
+                    reg["status"] = "retirado"
+                    self.registro_atual = reg
+            self._salvar_todos_registros_json()
 
+            tipo_id = self._rotulo_tipo_identificador(self.registro_atual["perfil"])
             itens_entregues = "\n".join(
-                f"• [{self.pedido_selecionado.itens[i][0].id_item:02d}] "
-                f"{self.pedido_selecionado.itens[i][1]}x {self.pedido_selecionado.itens[i][0].nome}"
+                f"• {self.pedido_selecionado.itens[i][1]}x {self.pedido_selecionado.itens[i][0].nome}"
                 for i in sorted(self.itens_selecionados_entrega)
             )
 
@@ -483,15 +493,15 @@ class TelaCaixaRU(tk.Tk):
             self.campo_busca.delete(0, tk.END)
 
             self.rotulo_status.config(
-                text=f"Entrega confirmada para {self.pedido_selecionado.usuario.gerar_codigo_identificacao()}!",
+                text=f"Entrega confirmada para {self.registro_atual['nome_usuario']} "
+                     f"({tipo_id}: {self.registro_atual['ra_id_codigo']})!",
                 fg="#006600",
             )
             messagebox.showinfo(
                 "Retirada Liberada — Caixa RU",
                 f"Refeição entregue com sucesso!\n\n"
-                f"Cliente: {self.pedido_selecionado.usuario.nome}\n"
-                f"Vínculo: {self.pedido_selecionado.usuario.gerar_codigo_identificacao()}\n"
-                f"Código da Compra: {self.pedido_selecionado.codigo_retirada}\n\n"
+                f"Usuário: {self.registro_atual['nome_usuario']}\n"
+                f"{tipo_id}: {self.registro_atual['ra_id_codigo']}\n\n"
                 f"Produtos Entregues:\n{itens_entregues}",
             )
         except ValueError as erro:
