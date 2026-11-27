@@ -1,7 +1,7 @@
 """@file interface_usuario.py
 @brief Interface gráfica exclusiva do Usuário do Sistema Digital do RU (UTFPR).
-@details Permite identificação (Aluno, Servidor ou Externo), escolha de itens no cardápio,
-         pagamento e geração do código vinculado para retirada no Caixa do RU.
+@details Registra as compras em arquivo JSON ('pedidos_sessao.json') e exibe
+         o Nome do Usuário e seu RA / ID / Código Externo.
 """
 
 import json
@@ -20,7 +20,7 @@ from back_end.caixa import CaixaRU
 from back_end.pedidos import MetodoPagamento, Pedido, criar_cardapio_padrao
 from back_end.usuarios import Aluno, Externo, Servidor, Usuario
 
-ARQUIVO_SINCRONIZACAO = os.path.join(RAIZ_PROJETO, "pedidos_sessao.json")
+ARQUIVO_JSON = os.path.join(RAIZ_PROJETO, "pedidos_sessao.json")
 
 
 class TelaUsuarioRU(tk.Tk):
@@ -52,41 +52,41 @@ class TelaUsuarioRU(tk.Tk):
 
         self.bind("<Configure>", self._ao_redimensionar_janela)
 
+    def _ler_registros_json(self) -> list[dict]:
+        """@brief Lê todos os registros do arquivo JSON de compras e retiradas."""
+        if not os.path.exists(ARQUIVO_JSON):
+            return []
+        try:
+            with open(ARQUIVO_JSON, mode="r", encoding="utf-8") as arq:
+                dados = json.load(arq)
+                return dados if isinstance(dados, list) else []
+        except (OSError, json.JSONDecodeError):
+            return []
+
     def _obter_proximo_id_disponivel(self) -> int:
-        """@brief Lê o arquivo de sessão para continuar a numeração sequencial dos pedidos."""
-        if not os.path.exists(ARQUIVO_SINCRONIZACAO):
+        """@brief Obtém o próximo número sequencial de pedido a partir do JSON."""
+        registros = self._ler_registros_json()
+        if not registros:
             return 1
         try:
-            with open(ARQUIVO_SINCRONIZACAO, "r", encoding="utf-8") as arq:
-                dados = json.load(arq)
-            if not dados:
-                return 1
-            return max(int(p.get("id_pedido", 0)) for p in dados) + 1
-        except (OSError, ValueError, json.JSONDecodeError):
+            return max(int(r.get("id_pedido", 0)) for r in registros) + 1
+        except ValueError:
             return 1
 
-    def _registrar_pedido_para_caixa(self, pedido: Pedido) -> None:
-        """@brief Grava os dados do pedido pago para leitura imediata na interface do Caixa."""
-        registros: list[dict] = []
-        if os.path.exists(ARQUIVO_SINCRONIZACAO):
-            try:
-                with open(ARQUIVO_SINCRONIZACAO, "r", encoding="utf-8") as arq:
-                    registros = json.load(arq)
-            except (OSError, json.JSONDecodeError):
-                registros = []
+    def _registrar_compra_json(self, pedido: Pedido, metodo: MetodoPagamento) -> None:
+        """@brief Salva a compra concluída no arquivo JSON compartilhado com o Caixa."""
+        registros = self._ler_registros_json()
 
-        novo_registro = {
+        nova_entrada = {
             "id_pedido": pedido.id_pedido,
-            "codigo_retirada": pedido.codigo_retirada,
-            "status": pedido.status,
+            "perfil": self.perfil_selecionado.get(),
+            "nome_usuario": pedido.usuario.nome,
+            "email": pedido.usuario.email,
+            "ra_id_codigo": pedido.usuario.identificador,
+            "codigo_interno": pedido.codigo_retirada,
             "valor_total": pedido.valor_total,
-            "usuario": {
-                "perfil": self.perfil_selecionado.get(),
-                "nome": pedido.usuario.nome,
-                "email": pedido.usuario.email,
-                "identificador_bruto": self.campo_identificador.get().strip(),
-                "vinculo": pedido.usuario.gerar_codigo_identificacao(),
-            },
+            "metodo_pagamento": metodo.value,
+            "status": "aguardando_retirada",
             "itens": [
                 {
                     "id_item": item.id_item,
@@ -98,14 +98,13 @@ class TelaUsuarioRU(tk.Tk):
             ],
         }
 
-        registros = [r for r in registros if r.get("codigo_retirada") != pedido.codigo_retirada]
-        registros.append(novo_registro)
+        registros = [r for r in registros if r.get("id_pedido") != pedido.id_pedido]
+        registros.append(nova_entrada)
 
-        with open(ARQUIVO_SINCRONIZACAO, "w", encoding="utf-8") as arq:
+        with open(ARQUIVO_JSON, mode="w", encoding="utf-8") as arq:
             json.dump(registros, arq, ensure_ascii=False, indent=2)
 
     def _configurar_geometria_adaptativa(self) -> None:
-        """@brief Ajusta o tamanho inicial da janela conforme a resolução do aparelho."""
         largura_aparelho = self.winfo_screenwidth()
         altura_aparelho = self.winfo_screenheight()
 
@@ -119,7 +118,6 @@ class TelaUsuarioRU(tk.Tk):
         self.minsize(330, 460)
 
     def _criar_container_rolavel(self) -> None:
-        """@brief Cria área com rolagem vertical para telas menores."""
         self.canvas_principal = tk.Canvas(self, highlightthickness=0)
         self.barra_rolagem = tk.Scrollbar(
             self, orient="vertical", command=self.canvas_principal.yview
@@ -330,7 +328,7 @@ class TelaUsuarioRU(tk.Tk):
 
         self.botao_pagar = tk.Button(
             quadro_pagamento,
-            text="Confirmar Pagamento e Gerar Código",
+            text="Confirmar Pagamento",
             bg="#2E7D32",
             fg="#FFFFFF",
             font=("Arial", 9, "bold"),
@@ -415,6 +413,14 @@ class TelaUsuarioRU(tk.Tk):
         else:
             self.rotulo_identificador.config(text="Código Externo:")
 
+    def _rotulo_identificador_limpo(self) -> str:
+        perfil = self.perfil_selecionado.get()
+        if perfil == "Aluno":
+            return "RA"
+        if perfil == "Servidor":
+            return "ID Servidor"
+        return "Código Externo"
+
     def _ao_trocar_forma_pagamento(self, _metodo: str) -> None:
         if self.pedido_atual is not None and self.pedido_atual.status == "aguardando_pagamento":
             self._preencher_valor_a_pagar()
@@ -463,9 +469,10 @@ class TelaUsuarioRU(tk.Tk):
 
             self._atualizar_resumo_pedido()
             self._preencher_valor_a_pagar()
+            tipo_id = self._rotulo_identificador_limpo()
             self.rotulo_mensagem_sistema.config(
-                text=f"Item [{item_escolhido.id_item:02d}] '{item_escolhido.nome}' (x{quantidade}) "
-                     f"vinculado a {self.pedido_atual.usuario.gerar_codigo_identificacao()}.",
+                text=f"Item '{item_escolhido.nome}' (x{quantidade}) adicionado para "
+                     f"{self.pedido_atual.usuario.nome} ({tipo_id}: {self.pedido_atual.usuario.identificador}).",
                 fg="#006600",
             )
         except ValueError as erro:
@@ -495,11 +502,15 @@ class TelaUsuarioRU(tk.Tk):
                 self.pedido_atual, metodo_enum, valor_recebido
             )
 
-            self._registrar_pedido_para_caixa(self.pedido_atual)
+            self._registrar_compra_json(self.pedido_atual, metodo_enum)
             self._atualizar_resumo_pedido()
 
+            tipo_id = self._rotulo_identificador_limpo()
+            nome_usr = self.pedido_atual.usuario.nome
+            ident_usr = self.pedido_atual.usuario.identificador
+
             codigos_itens = ", ".join(
-                f"[{item.id_item:02d}] {item.nome} (x{qtd})"
+                f"{item.nome} (x{qtd})"
                 for item, qtd in self.pedido_atual.itens
             )
 
@@ -512,13 +523,13 @@ class TelaUsuarioRU(tk.Tk):
             messagebox.showinfo(
                 "Pagamento Confirmado — RU UTFPR",
                 f"Pagamento via {metodo_enum.value} confirmado!{detalhe_troco}\n\n"
-                f"Vínculo do Usuário: {self.pedido_atual.usuario.gerar_codigo_identificacao()}\n"
-                f"Produtos Comprados: {codigos_itens}\n"
-                f"Apresente este código no Caixa do RU: {self.pedido_atual.codigo_retirada}",
+                f"Usuário: {nome_usr}\n"
+                f"{tipo_id}: {ident_usr}\n"
+                f"Produtos Comprados: {codigos_itens}\n\n"
+                f"Dirija-se ao balcão e informe seu {tipo_id} ({ident_usr}) para retirar.",
             )
             self.rotulo_mensagem_sistema.config(
-                text=f"Compra finalizada! Apresente no Caixa: {self.pedido_atual.codigo_retirada} "
-                     f"(vinculado a {self.pedido_atual.usuario.gerar_codigo_identificacao()}).",
+                text=f"Compra salva! Usuário: {nome_usr} | {tipo_id}: {ident_usr} — pronto para retirada.",
                 fg="#006600",
             )
         except ValueError as erro:
@@ -529,14 +540,13 @@ class TelaUsuarioRU(tk.Tk):
             return
 
         usuario = self.pedido_atual.usuario
-        codigo_usuario = usuario.gerar_codigo_identificacao()
+        tipo_id = self._rotulo_identificador_limpo()
 
         self.rotulo_usuario_ativo.config(
-            text=f"Usuário: {usuario.nome} ({codigo_usuario})"
+            text=f"Usuário: {usuario.nome} | {tipo_id}: {usuario.identificador}"
         )
         self.rotulo_status_pedido.config(
-            text=f"Status: {self.pedido_atual.status.replace('_', ' ').upper()} | "
-                 f"Código Compra: {self.pedido_atual.codigo_retirada}"
+            text=f"Status: {self.pedido_atual.status.replace('_', ' ').upper()}"
         )
 
         self.lista_itens_pedido.delete(0, tk.END)
@@ -544,7 +554,7 @@ class TelaUsuarioRU(tk.Tk):
             subtotal = item.preco * qtd
             self.lista_itens_pedido.insert(
                 tk.END,
-                f"[{codigo_usuario} | Item {item.id_item:02d}] {qtd}x {item.nome} — R$ {subtotal:.2f}",
+                f"{usuario.nome} ({tipo_id}: {usuario.identificador}) — {qtd}x {item.nome} — R$ {subtotal:.2f}",
             )
 
         self.rotulo_valor_total.config(
