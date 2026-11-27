@@ -106,3 +106,19 @@ class Externo(Usuario):
     def gerar_codigo_identificacao(self) -> str:
         """@brief Gera a identificação no formato EXTERNO-<identificador>."""
         return f"EXTERNO-{self._identificador}"
+
+
+class FabricaUsuario:
+    """@brief Padrão Factory/Simple Factory para instanciar perfis de Usuario."""
+
+    @staticmethod
+    def criar(perfil: str, nome: str, email: str, identificador: str) -> Usuario:
+        """@brief Cria e valida o usuário correspondente ao perfil informado."""
+        perfil_normalizado = perfil.strip().lower()
+        if perfil_normalizado == "aluno":
+            return Aluno(nome, email, identificador)
+        if perfil_normalizado == "servidor":
+            return Servidor(nome, email, identificador)
+        if perfil_normalizado == "externo":
+            return Externo(nome, email, identificador)
+        raise ValueError(f"Perfil de usuário desconhecido: '{perfil}'.")
