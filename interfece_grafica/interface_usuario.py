@@ -1,14 +1,14 @@
-"""@file interface_ru.py
-@brief Interface gráfica responsiva do Sistema Digital do Restaurante Universitário (UTFPR).
-@details Separa a visão de compra do usuário da visão operacional exclusiva do CaixaRU,
-         permitindo leitura do código da compra vinculado ao RA/ID/Código Externo,
-         conferência dos itens e seleção para entrega.
+"""@file interface_usuario.py
+@brief Interface gráfica exclusiva do Usuário do Sistema Digital do RU (UTFPR).
+@details Permite identificação (Aluno, Servidor ou Externo), escolha de itens no cardápio,
+         pagamento e geração do código vinculado para retirada no Caixa do RU.
 """
 
+import json
 import os
 import sys
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import messagebox
 
 RAIZ_PROJETO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PASTA_BACKEND = os.path.join(RAIZ_PROJETO, "back_end")
@@ -20,24 +20,22 @@ from back_end.caixa import CaixaRU
 from back_end.pedidos import MetodoPagamento, Pedido, criar_cardapio_padrao
 from back_end.usuarios import Aluno, Externo, Servidor, Usuario
 
+ARQUIVO_SINCRONIZACAO = os.path.join(RAIZ_PROJETO, "pedidos_sessao.json")
 
-class TelaSistemaRU(tk.Tk):
-    """@brief Janela principal responsiva com abas separadas para Usuário e Caixa RU."""
+
+class TelaUsuarioRU(tk.Tk):
+    """@brief Janela exclusiva de compra e pagamento do Usuário do RU."""
 
     LARGURA_QUEBRA_MOBILE = 760
 
     def __init__(self) -> None:
         super().__init__()
-        self.title("Sistema Digital do RU — UTFPR")
+        self.title("Sistema Digital do RU — Autoatendimento (Usuário)")
 
-        # Instanciação direta dos objetos da camada de lógica
         self.cardapio = criar_cardapio_padrao()
         self.caixa = CaixaRU()
         self.pedido_atual: Pedido | None = None
-        self.pedido_em_conferencia_caixa: Pedido | None = None
-        self.historico_pedidos: list[Pedido] = []
-        self.itens_selecionados_entrega: set[int] = set()
-        self.proximo_id_pedido = 1
+        self.proximo_id_pedido = self._obter_proximo_id_disponivel()
 
         self._logo_original: tk.PhotoImage | None = None
         self.imagem_logo: tk.PhotoImage | None = None
@@ -48,19 +46,71 @@ class TelaSistemaRU(tk.Tk):
         self._configurar_geometria_adaptativa()
         self._criar_container_rolavel()
         self._montar_cabecalho()
-        self._montar_abas_sistema()
+        self._montar_area_usuario()
         self._montar_rodape()
         self._preencher_lista_cardapio()
 
         self.bind("<Configure>", self._ao_redimensionar_janela)
+
+    def _obter_proximo_id_disponivel(self) -> int:
+        """@brief Lê o arquivo de sessão para continuar a numeração sequencial dos pedidos."""
+        if not os.path.exists(ARQUIVO_SINCRONIZACAO):
+            return 1
+        try:
+            with open(ARQUIVO_SINCRONIZACAO, "r", encoding="utf-8") as arq:
+                dados = json.load(arq)
+            if not dados:
+                return 1
+            return max(int(p.get("id_pedido", 0)) for p in dados) + 1
+        except (OSError, ValueError, json.JSONDecodeError):
+            return 1
+
+    def _registrar_pedido_para_caixa(self, pedido: Pedido) -> None:
+        """@brief Grava os dados do pedido pago para leitura imediata na interface do Caixa."""
+        registros: list[dict] = []
+        if os.path.exists(ARQUIVO_SINCRONIZACAO):
+            try:
+                with open(ARQUIVO_SINCRONIZACAO, "r", encoding="utf-8") as arq:
+                    registros = json.load(arq)
+            except (OSError, json.JSONDecodeError):
+                registros = []
+
+        novo_registro = {
+            "id_pedido": pedido.id_pedido,
+            "codigo_retirada": pedido.codigo_retirada,
+            "status": pedido.status,
+            "valor_total": pedido.valor_total,
+            "usuario": {
+                "perfil": self.perfil_selecionado.get(),
+                "nome": pedido.usuario.nome,
+                "email": pedido.usuario.email,
+                "identificador_bruto": self.campo_identificador.get().strip(),
+                "vinculo": pedido.usuario.gerar_codigo_identificacao(),
+            },
+            "itens": [
+                {
+                    "id_item": item.id_item,
+                    "nome": item.nome,
+                    "preco": item.preco,
+                    "quantidade": qtd,
+                }
+                for item, qtd in pedido.itens
+            ],
+        }
+
+        registros = [r for r in registros if r.get("codigo_retirada") != pedido.codigo_retirada]
+        registros.append(novo_registro)
+
+        with open(ARQUIVO_SINCRONIZACAO, "w", encoding="utf-8") as arq:
+            json.dump(registros, arq, ensure_ascii=False, indent=2)
 
     def _configurar_geometria_adaptativa(self) -> None:
         """@brief Ajusta o tamanho inicial da janela conforme a resolução do aparelho."""
         largura_aparelho = self.winfo_screenwidth()
         altura_aparelho = self.winfo_screenheight()
 
-        largura_inicial = min(1040, max(340, int(largura_aparelho * 0.92)))
-        altura_inicial = min(760, max(480, int(altura_aparelho * 0.88)))
+        largura_inicial = min(1000, max(340, int(largura_aparelho * 0.90)))
+        altura_inicial = min(720, max(480, int(altura_aparelho * 0.86)))
 
         pos_x = max(0, (largura_aparelho - largura_inicial) // 2)
         pos_y = max(0, (altura_aparelho - altura_inicial) // 2)
@@ -69,7 +119,7 @@ class TelaSistemaRU(tk.Tk):
         self.minsize(330, 460)
 
     def _criar_container_rolavel(self) -> None:
-        """@brief Cria área com rolagem vertical para telas pequenas (celular/tablet)."""
+        """@brief Cria área com rolagem vertical para telas menores."""
         self.canvas_principal = tk.Canvas(self, highlightthickness=0)
         self.barra_rolagem = tk.Scrollbar(
             self, orient="vertical", command=self.canvas_principal.yview
@@ -102,13 +152,11 @@ class TelaSistemaRU(tk.Tk):
         self.bind_all("<Button-5>", lambda _e: self.canvas_principal.yview_scroll(1, "units"))
 
     def _rolar_com_mouse(self, evento: tk.Event) -> None:
-        """@brief Permite rolar a tela verticalmente com o mouse ou touchpad."""
         if self.canvas_principal.bbox("all"):
             self.canvas_principal.yview_scroll(int(-1 * (evento.delta / 120)), "units")
 
     def _montar_cabecalho(self) -> None:
-        """@brief Posiciona a logo da UTFPR e o título institucional no topo da janela."""
-        painel_superior = tk.Frame(self.painel_rolavel, padx=12, pady=8)
+        painel_superior = tk.Frame(self.painel_rolavel, padx=12, pady=10)
         painel_superior.pack(side="top", fill="x")
 
         pasta_gui = os.path.dirname(os.path.abspath(__file__))
@@ -131,15 +179,14 @@ class TelaSistemaRU(tk.Tk):
 
         self.rotulo_titulo = tk.Label(
             painel_superior,
-            text="Sistema Digital do Restaurante Universitário — UTFPR",
+            text="Restaurante Universitário — Terminal de Pedidos do Usuário",
             font=("Arial", 12, "bold"),
             justify="center",
-            pady=4,
+            pady=6,
         )
         self.rotulo_titulo.pack(side="top", fill="x")
 
     def _atualizar_escala_logo(self, largura_disponivel: int) -> None:
-        """@brief Ajusta proporcionalmente a logo da UTFPR para não cortar nas bordas."""
         if self._logo_original is None:
             self.rotulo_logo.config(
                 text="UTFPR — Universidade Tecnológica Federal do Paraná",
@@ -155,26 +202,11 @@ class TelaSistemaRU(tk.Tk):
             self.imagem_logo = self._logo_original.subsample(fator_escala, fator_escala)
             self.rotulo_logo.config(image=self.imagem_logo)
 
-    def _montar_abas_sistema(self) -> None:
-        """@brief Cria o controle de abas separando a tela do Usuário da tela do Caixa RU."""
-        self.notebook = ttk.Notebook(self.painel_rolavel)
-        self.notebook.pack(expand=True, fill="both", padx=14, pady=4)
-
-        self.aba_usuario = tk.Frame(self.notebook)
-        self.aba_caixa = tk.Frame(self.notebook)
-
-        self.notebook.add(self.aba_usuario, text="  🛒 Área do Usuário (Compra)  ")
-        self.notebook.add(self.aba_caixa, text="  🧾 Área do Caixa RU (Leitura e Entrega)  ")
-
-        self._montar_tela_usuario()
-        self._montar_tela_caixa()
-
-    def _montar_tela_usuario(self) -> None:
-        """@brief Monta exclusivamente a interface de compra e pagamento do usuário."""
-        self.painel_conteudo = tk.Frame(self.aba_usuario, padx=6, pady=8)
+    def _montar_area_usuario(self) -> None:
+        self.painel_conteudo = tk.Frame(self.painel_rolavel, padx=14, pady=4)
         self.painel_conteudo.pack(expand=True, fill="both")
 
-        # ---------------- BLOCO 1: USUÁRIO E CARDÁPIO ----------------
+        # ---------------- BLOCO 1: IDENTIFICAÇÃO E CARDÁPIO ----------------
         self.painel_esquerda = tk.LabelFrame(
             self.painel_conteudo,
             text=" 1. Identificação do Usuário e Cardápio ",
@@ -241,7 +273,7 @@ class TelaSistemaRU(tk.Tk):
         # ---------------- BLOCO 2: RESUMO E PAGAMENTO ----------------
         self.painel_direita = tk.LabelFrame(
             self.painel_conteudo,
-            text=" 2. Resumo do Pedido e Pagamento ",
+            text=" 2. Resumo da Compra e Pagamento ",
             font=("Arial", 10, "bold"),
             padx=10,
             pady=8,
@@ -298,137 +330,23 @@ class TelaSistemaRU(tk.Tk):
 
         self.botao_pagar = tk.Button(
             quadro_pagamento,
-            text="Confirmar Pagamento",
+            text="Confirmar Pagamento e Gerar Código",
             bg="#2E7D32",
             fg="#FFFFFF",
             font=("Arial", 9, "bold"),
+            pady=5,
             command=self.processar_pagamento,
         )
         self.botao_pagar.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(8, 2))
 
-    def _montar_tela_caixa(self) -> None:
-        """@brief Tela exclusiva do Caixa RU: leitura de código, vínculo com RA/ID/Externo e seleção de entrega."""
-        container_caixa = tk.Frame(self.aba_caixa, padx=10, pady=10)
-        container_caixa.pack(expand=True, fill="both")
-        container_caixa.columnconfigure(0, weight=1)
-
-        # 1. LEITURA DO CÓDIGO DA COMPRA OU RA/ID/CÓDIGO EXTERNO
-        quadro_leitura = tk.LabelFrame(
-            container_caixa,
-            text=" 1. Leitura do Código da Compra ou RA / ID / Código Externo ",
-            font=("Arial", 10, "bold"),
-            padx=12,
-            pady=10,
-        )
-        quadro_leitura.grid(row=0, column=0, sticky="ew", pady=(0, 8))
-        quadro_leitura.columnconfigure(1, weight=1)
-
-        tk.Label(
-            quadro_leitura,
-            text="Código Compra / RA / ID:",
-            font=("Arial", 9, "bold"),
-        ).grid(row=0, column=0, sticky="w", pady=4)
-
-        self.campo_codigo_retirada = tk.Entry(quadro_leitura, font=("Arial", 11))
-        self.campo_codigo_retirada.grid(row=0, column=1, sticky="ew", padx=8, pady=4)
-        self.campo_codigo_retirada.bind("<Return>", lambda _e: self.buscar_pedido_no_caixa())
-
-        self.botao_buscar_codigo = tk.Button(
-            quadro_leitura,
-            text="Ler / Buscar Pedido",
-            bg="#FFCC00",
-            fg="#111111",
-            font=("Arial", 9, "bold"),
-            padx=10,
-            command=self.buscar_pedido_no_caixa,
-        )
-        self.botao_buscar_codigo.grid(row=0, column=2, sticky="e", pady=4)
-
-        # 2. VÍNCULO DO CLIENTE E PRODUTOS PARA RETIRADA/ENTREGA
-        quadro_conferencia = tk.LabelFrame(
-            container_caixa,
-            text=" 2. Vínculo do Cliente e Seleção de Itens para Entrega ",
-            font=("Arial", 10, "bold"),
-            padx=12,
-            pady=10,
-        )
-        quadro_conferencia.grid(row=1, column=0, sticky="nsew", pady=(0, 8))
-        quadro_conferencia.columnconfigure(0, weight=1)
-        container_caixa.rowconfigure(1, weight=1)
-
-        self.rotulo_vinculo_caixa = tk.Label(
-            quadro_conferencia,
-            text="Aguardando leitura do código da compra ou seleção na fila abaixo...",
-            font=("Arial", 9, "bold"),
-            fg="#222222",
-            anchor="w",
-            justify="left",
-        )
-        self.rotulo_vinculo_caixa.grid(row=0, column=0, sticky="ew", pady=(0, 6))
-
-        self.lista_itens_entrega_caixa = tk.Listbox(
-            quadro_conferencia, height=6, font=("Arial", 10), selectmode=tk.SINGLE
-        )
-        self.lista_itens_entrega_caixa.grid(row=1, column=0, sticky="nsew", pady=4)
-        quadro_conferencia.rowconfigure(1, weight=1)
-        self.lista_itens_entrega_caixa.bind(
-            "<Double-Button-1>", lambda _e: self.alternar_selecao_item_entrega()
-        )
-        self.lista_itens_entrega_caixa.bind(
-            "<space>", lambda _e: self.alternar_selecao_item_entrega()
-        )
-
-        barra_acoes_itens = tk.Frame(quadro_conferencia)
-        barra_acoes_itens.grid(row=2, column=0, sticky="ew", pady=(6, 0))
-
-        self.botao_marcar_item = tk.Button(
-            barra_acoes_itens,
-            text="Marcar / Desmarcar Item",
-            command=self.alternar_selecao_item_entrega,
-        )
-        self.botao_marcar_item.pack(side="left", padx=(0, 6))
-
-        self.botao_marcar_todos = tk.Button(
-            barra_acoes_itens,
-            text="Selecionar Todos os Itens",
-            command=self.selecionar_todos_itens_entrega,
-        )
-        self.botao_marcar_todos.pack(side="left")
-
-        self.botao_retirar = tk.Button(
-            barra_acoes_itens,
-            text="Confirmar Entrega dos Itens Selecionados",
-            bg="#1565C0",
-            fg="#FFFFFF",
-            font=("Arial", 9, "bold"),
-            padx=12,
-            command=self.confirmar_entrega_pedido,
-        )
-        self.botao_retirar.pack(side="right")
-
-        # 3. FILA DE PEDIDOS DA SESSÃO
-        quadro_fila = tk.LabelFrame(
-            container_caixa,
-            text=" 3. Pedidos Registrados na Sessão (Clique para abrir na conferência) ",
-            font=("Arial", 9, "bold"),
-            padx=10,
-            pady=6,
-        )
-        quadro_fila.grid(row=2, column=0, sticky="ew")
-
-        self.lista_pedidos_caixa = tk.Listbox(quadro_fila, height=5, font=("Arial", 9))
-        self.lista_pedidos_caixa.pack(fill="x", expand=True)
-        self.lista_pedidos_caixa.bind("<<ListboxSelect>>", self._ao_selecionar_pedido_caixa)
-
     def _montar_rodape(self) -> None:
-        """@brief Exibe mensagens de feedback e botão para iniciar novo atendimento."""
         painel_inferior = tk.Frame(self.painel_rolavel, padx=14, pady=10)
         painel_inferior.pack(side="bottom", fill="x")
         painel_inferior.columnconfigure(0, weight=1)
 
         self.rotulo_mensagem_sistema = tk.Label(
             painel_inferior,
-            text="Preencha os dados do usuário e selecione um item do cardápio para começar.",
+            text="Preencha seus dados e selecione um item do cardápio para iniciar.",
             fg="#333333",
             anchor="w",
             justify="left",
@@ -437,13 +355,12 @@ class TelaSistemaRU(tk.Tk):
 
         self.botao_novo_atendimento = tk.Button(
             painel_inferior,
-            text="Novo Atendimento",
+            text="Nova Compra",
             command=self.reiniciar_atendimento,
         )
         self.botao_novo_atendimento.grid(row=0, column=1, sticky="e")
 
     def _ao_redimensionar_janela(self, evento: tk.Event) -> None:
-        """@brief Alterna entre 1 coluna (mobile/tablet) e 2 colunas (notebook)."""
         if evento.widget is not self:
             return
 
@@ -463,7 +380,6 @@ class TelaSistemaRU(tk.Tk):
         )
         self.rotulo_usuario_ativo.config(wraplength=max(220, largura_bloco))
         self.rotulo_status_pedido.config(wraplength=max(220, largura_bloco))
-        self.rotulo_vinculo_caixa.config(wraplength=max(260, largura_atual - 80))
 
         novo_modo = (
             "coluna_unica"
@@ -485,7 +401,6 @@ class TelaSistemaRU(tk.Tk):
                 self.painel_direita.grid(row=0, column=1, sticky="nsew", padx=(8, 0), pady=0)
 
     def _preencher_lista_cardapio(self) -> None:
-        """@brief Carrega os itens do cardápio da camada lógica na lista visual."""
         self.lista_cardapio.delete(0, tk.END)
         for item in self.cardapio.itens:
             self.lista_cardapio.insert(
@@ -493,7 +408,6 @@ class TelaSistemaRU(tk.Tk):
             )
 
     def _atualizar_dica_identificador(self, perfil: str) -> None:
-        """@brief Atualiza o rótulo do campo identificador conforme o perfil."""
         if perfil == "Aluno":
             self.rotulo_identificador.config(text="RA (7 dígitos):")
         elif perfil == "Servidor":
@@ -502,19 +416,16 @@ class TelaSistemaRU(tk.Tk):
             self.rotulo_identificador.config(text="Código Externo:")
 
     def _ao_trocar_forma_pagamento(self, _metodo: str) -> None:
-        """@brief Atualiza o valor preenchido ao alternar a forma de pagamento."""
         if self.pedido_atual is not None and self.pedido_atual.status == "aguardando_pagamento":
             self._preencher_valor_a_pagar()
 
     def _preencher_valor_a_pagar(self) -> None:
-        """@brief Preenche o campo Valor Recebido com o total calculado pelo Pedido."""
         if self.pedido_atual is None:
             return
         self.campo_valor_pago.delete(0, tk.END)
         self.campo_valor_pago.insert(0, f"{self.pedido_atual.valor_total:.2f}")
 
     def _criar_usuario_selecionado(self) -> Usuario:
-        """@brief Instancia diretamente a subclasse correspondente ao perfil escolhido."""
         perfil = self.perfil_selecionado.get()
         nome = self.campo_nome.get()
         email = self.campo_email.get()
@@ -527,7 +438,6 @@ class TelaSistemaRU(tk.Tk):
         return Externo(nome, email, identificador)
 
     def adicionar_item_ao_pedido(self) -> None:
-        """@brief Ouvinte do botão Adicionar: delega criação e validação à camada lógica."""
         selecao = self.lista_cardapio.curselection()
         if not selecao:
             self.mostrar_erro("Selecione um item do cardápio antes de adicionar.")
@@ -542,8 +452,8 @@ class TelaSistemaRU(tk.Tk):
         try:
             if self.pedido_atual is None:
                 usuario = self._criar_usuario_selecionado()
+                self.proximo_id_pedido = self._obter_proximo_id_disponivel()
                 self.pedido_atual = Pedido(self.proximo_id_pedido, usuario)
-                self.historico_pedidos.append(self.pedido_atual)
                 self.proximo_id_pedido += 1
                 self._alternar_campos_usuario(habilitado=False)
 
@@ -552,7 +462,6 @@ class TelaSistemaRU(tk.Tk):
             self.pedido_atual.adicionar_item(item_escolhido, quantidade)
 
             self._atualizar_resumo_pedido()
-            self._atualizar_fila_caixa()
             self._preencher_valor_a_pagar()
             self.rotulo_mensagem_sistema.config(
                 text=f"Item [{item_escolhido.id_item:02d}] '{item_escolhido.nome}' (x{quantidade}) "
@@ -563,14 +472,12 @@ class TelaSistemaRU(tk.Tk):
             self.mostrar_erro(str(erro))
 
     def _obter_enum_pagamento(self, texto_metodo: str) -> MetodoPagamento:
-        """@brief Converte o texto selecionado na tela para o Enum MetodoPagamento."""
         for metodo in MetodoPagamento:
             if metodo.value == texto_metodo:
                 return metodo
         raise ValueError(f"Forma de pagamento inválida: {texto_metodo}")
 
     def processar_pagamento(self) -> None:
-        """@brief Ouvinte do pagamento: envia os dados ao CaixaRU e exibe o comprovante vinculado."""
         if self.pedido_atual is None:
             self.mostrar_erro("Inicie um pedido adicionando itens antes de pagar.")
             return
@@ -588,8 +495,8 @@ class TelaSistemaRU(tk.Tk):
                 self.pedido_atual, metodo_enum, valor_recebido
             )
 
+            self._registrar_pedido_para_caixa(self.pedido_atual)
             self._atualizar_resumo_pedido()
-            self._atualizar_fila_caixa()
 
             codigos_itens = ", ".join(
                 f"[{item.id_item:02d}] {item.nome} (x{qtd})"
@@ -607,188 +514,17 @@ class TelaSistemaRU(tk.Tk):
                 f"Pagamento via {metodo_enum.value} confirmado!{detalhe_troco}\n\n"
                 f"Vínculo do Usuário: {self.pedido_atual.usuario.gerar_codigo_identificacao()}\n"
                 f"Produtos Comprados: {codigos_itens}\n"
-                f"Código da Compra para Retirada: {self.pedido_atual.codigo_retirada}",
+                f"Apresente este código no Caixa do RU: {self.pedido_atual.codigo_retirada}",
             )
             self.rotulo_mensagem_sistema.config(
-                text=   f"Pagamento confirmado! Código da compra: {self.pedido_atual.codigo_retirada} "
-                        f"(vinculado a {self.pedido_atual.usuario.gerar_codigo_identificacao()}).",
+                text=f"Compra finalizada! Apresente no Caixa: {self.pedido_atual.codigo_retirada} "
+                     f"(vinculado a {self.pedido_atual.usuario.gerar_codigo_identificacao()}).",
                 fg="#006600",
             )
         except ValueError as erro:
             self.mostrar_erro(str(erro))
-
-    # ==================== MÉTODOS EXCLUSIVOS DO CAIXA RU ====================
-
-    def _carregar_pedido_para_conferencia_caixa(self, pedido: Pedido) -> None:
-        """@brief Exibe na tela do Caixa o vínculo completo (RA/ID/Externo + Código Compra) e os produtos."""
-        self.pedido_em_conferencia_caixa = pedido
-        self.itens_selecionados_entrega = set(range(len(pedido.itens)))
-
-        usuario = pedido.usuario
-        codigo_usuario = usuario.gerar_codigo_identificacao()
-        status_formatado = pedido.status.replace("_", " ").upper()
-
-        self.rotulo_vinculo_caixa.config(
-            text=(
-                f"Cliente: {usuario.nome}  |  Vínculo: {codigo_usuario}\n"
-                f"Código da Compra: {pedido.codigo_retirada}  |  "
-                f"Total: R$ {pedido.valor_total:.2f}  |  Status: {status_formatado}"
-            ),
-            fg="#0D47A1",
-        )
-        self._renderizar_itens_conferencia_caixa()
-
-    def _renderizar_itens_conferencia_caixa(self) -> None:
-        """@brief Desenha a lista de produtos da compra com caixas de seleção [✔] / [ ]."""
-        self.lista_itens_entrega_caixa.delete(0, tk.END)
-        pedido = self.pedido_em_conferencia_caixa
-        if pedido is None:
-            return
-
-        ja_retirado = pedido.status == "retirado"
-        for idx, (item, qtd) in enumerate(pedido.itens):
-            if ja_retirado:
-                marcador = "[ENTREGUE]"
-            else:
-                marcador = "[✔]" if idx in self.itens_selecionados_entrega else "[   ]"
-            subtotal = item.preco * qtd
-            self.lista_itens_entrega_caixa.insert(
-                tk.END,
-                f"{marcador}  [{item.id_item:02d}] {qtd}x {item.nome} — R$ {subtotal:.2f}",
-            )
-
-    def buscar_pedido_no_caixa(self) -> None:
-        """@brief Lê o código da compra ou o RA/ID/Código Externo e mostra os produtos vinculados."""
-        termo = self.campo_codigo_retirada.get().strip().upper()
-        if not termo:
-            self.mostrar_erro("Digite ou leia o Código da Compra ou o RA / ID / Código Externo.")
-            return
-
-        pedido_encontrado: Pedido | None = None
-        for pedido in reversed(self.historico_pedidos):
-            cod_compra = pedido.codigo_retirada.strip().upper()
-            cod_usuario = pedido.usuario.gerar_codigo_identificacao().strip().upper()
-            # Verifica tanto pelo código da compra quanto pelo RA/ID/Código Externo completo ou numérico
-            if (
-                termo == cod_compra
-                or termo == cod_usuario
-                or termo in cod_usuario.split(":")[-1].strip()
-            ):
-                pedido_encontrado = pedido
-                break
-
-        if pedido_encontrado is None:
-            self.mostrar_erro(
-                f"Nenhum pedido encontrado para '{termo}'. Verifique o código da compra ou o RA/ID."
-            )
-            return
-
-        self._carregar_pedido_para_conferencia_caixa(pedido_encontrado)
-        self.rotulo_mensagem_sistema.config(
-            text =  f"Pedido #{pedido_encontrado.id_pedido:02d} carregado no Caixa — "
-                    f"{pedido_encontrado.usuario.gerar_codigo_identificacao()} | "
-                    f"Código: {pedido_encontrado.codigo_retirada}",
-            fg="#006600",
-        )
-
-    def alternar_selecao_item_entrega(self) -> None:
-        """@brief Marca ou desmarca um produto específico para retirada/entrega."""
-        pedido = self.pedido_em_conferencia_caixa
-        if pedido is None:
-            return
-        if pedido.status == "retirado":
-            self.mostrar_erro("Este pedido já foi totalmente entregue.")
-            return
-
-        selecao = self.lista_itens_entrega_caixa.curselection()
-        if not selecao:
-            self.mostrar_erro("Clique em um item da lista acima para marcar ou desmarcar.")
-            return
-
-        idx = selecao[0]
-        if idx in self.itens_selecionados_entrega:
-            self.itens_selecionados_entrega.remove(idx)
-        else:
-            self.itens_selecionados_entrega.add(idx)
-
-        self._renderizar_itens_conferencia_caixa()
-        self.lista_itens_entrega_caixa.selection_set(idx)
-
-    def selecionar_todos_itens_entrega(self) -> None:
-        """@brief Marca todos os produtos da compra para entrega."""
-        pedido = self.pedido_em_conferencia_caixa
-        if pedido is None or pedido.status == "retirado":
-            return
-        self.itens_selecionados_entrega = set(range(len(pedido.itens)))
-        self._renderizar_itens_conferencia_caixa()
-
-    def _ao_selecionar_pedido_caixa(self, _evento: tk.Event) -> None:
-        """@brief Ao clicar em um pedido da fila, carrega o vínculo e os produtos na conferência."""
-        selecao = self.lista_pedidos_caixa.curselection()
-        if not selecao:
-            return
-        pedido = self.historico_pedidos[selecao[0]]
-        self.campo_codigo_retirada.delete(0, tk.END)
-        self.campo_codigo_retirada.insert(0, pedido.codigo_retirada)
-        self._carregar_pedido_para_conferencia_caixa(pedido)
-
-    def confirmar_entrega_pedido(self) -> None:
-        """@brief Valida o código da compra no CaixaRU e confirma a entrega dos itens selecionados."""
-        pedido = self.pedido_em_conferencia_caixa
-        if pedido is None:
-            self.buscar_pedido_no_caixa()
-            pedido = self.pedido_em_conferencia_caixa
-            if pedido is None:
-                return
-
-        if not self.itens_selecionados_entrega:
-            self.mostrar_erro("Selecione pelo menos um produto na lista para entregar ao cliente.")
-            return
-
-        if len(self.itens_selecionados_entrega) < len(pedido.itens):
-            continuar = messagebox.askyesno(
-                "Entrega Parcial — Conferência",
-                f"Você selecionou {len(self.itens_selecionados_entrega)} de {len(pedido.itens)} "
-                f"item(ns) deste pedido.\nDeseja confirmar a baixa e entrega do pedido agora?",
-            )
-            if not continuar:
-                return
-
-        codigo_para_validar = self.campo_codigo_retirada.get().strip() or pedido.codigo_retirada
-        try:
-            self.caixa.confirmar_retirada(pedido, codigo_para_validar)
-
-            itens_entregues = "\n".join(
-                f"• [{pedido.itens[i][0].id_item:02d}] {pedido.itens[i][1]}x {pedido.itens[i][0].nome}"
-                for i in sorted(self.itens_selecionados_entrega)
-            )
-
-            if self.pedido_atual is pedido:
-                self._atualizar_resumo_pedido()
-            self._atualizar_fila_caixa()
-            self._carregar_pedido_para_conferencia_caixa(pedido)
-            self.campo_codigo_retirada.delete(0, tk.END)
-
-            self.rotulo_mensagem_sistema.config(
-                text=f"Pedido #{pedido.id_pedido:02d} entregue para "
-                     f"{pedido.usuario.gerar_codigo_identificacao()}!",
-                fg="#006600",
-            )
-            messagebox.showinfo(
-                "Entrega Confirmada — Caixa RU",
-                f"Refeição liberada com sucesso!\n\n"
-                f"Cliente: {pedido.usuario.nome}\n"
-                f"Vínculo: {pedido.usuario.gerar_codigo_identificacao()}\n"
-                f"Código da Compra: {pedido.codigo_retirada}\n\n"
-                f"Itens Entregues:\n{itens_entregues}",
-            )
-        except ValueError as erro:
-            self.mostrar_erro(str(erro))
-
-    # ==================== ATUALIZAÇÕES VISUAIS GERAIS ====================
 
     def _atualizar_resumo_pedido(self) -> None:
-        """@brief Atualiza os elementos visuais da aba do Usuário."""
         if self.pedido_atual is None:
             return
 
@@ -800,7 +536,7 @@ class TelaSistemaRU(tk.Tk):
         )
         self.rotulo_status_pedido.config(
             text=f"Status: {self.pedido_atual.status.replace('_', ' ').upper()} | "
-                 f"Código: {self.pedido_atual.codigo_retirada}"
+                 f"Código Compra: {self.pedido_atual.codigo_retirada}"
         )
 
         self.lista_itens_pedido.delete(0, tk.END)
@@ -815,20 +551,7 @@ class TelaSistemaRU(tk.Tk):
             text=f"Total do Pedido: R$ {self.pedido_atual.valor_total:.2f}"
         )
 
-    def _atualizar_fila_caixa(self) -> None:
-        """@brief Atualiza a fila de pedidos na aba exclusiva do Caixa RU."""
-        self.lista_pedidos_caixa.delete(0, tk.END)
-        for ped in self.historico_pedidos:
-            status_formatado = ped.status.replace("_", " ").upper()
-            self.lista_pedidos_caixa.insert(
-                tk.END,
-                f"#{ped.id_pedido:02d} | Cód: {ped.codigo_retirada} | "
-                f"{ped.usuario.nome} ({ped.usuario.gerar_codigo_identificacao()}) | "
-                f"R$ {ped.valor_total:.2f} [{status_formatado}]",
-            )
-
     def _alternar_campos_usuario(self, habilitado: bool) -> None:
-        """@brief Bloqueia ou libera os campos cadastrais durante um pedido aberto."""
         estado = "normal" if habilitado else "disabled"
         self.campo_nome.config(state=estado)
         self.campo_email.config(state=estado)
@@ -836,7 +559,6 @@ class TelaSistemaRU(tk.Tk):
         self.seletor_perfil.config(state=estado)
 
     def reiniciar_atendimento(self) -> None:
-        """@brief Prepara a aba do usuário para um novo pedido sem apagar o histórico do Caixa."""
         self.pedido_atual = None
         self._alternar_campos_usuario(habilitado=True)
 
@@ -852,16 +574,14 @@ class TelaSistemaRU(tk.Tk):
         self.rotulo_status_pedido.config(text="Status: Aguardando itens")
         self.rotulo_valor_total.config(text="Total do Pedido: R$ 0,00")
         self.rotulo_mensagem_sistema.config(
-            text="Pronto para novo atendimento.", fg="#333333"
+            text="Pronto para nova compra.", fg="#333333"
         )
-        self.notebook.select(self.aba_usuario)
         self.campo_nome.focus()
 
     def mostrar_erro(self, mensagem: str) -> None:
-        """@brief Exibe exceções capturadas da camada lógica em diálogo visual."""
         self.rotulo_mensagem_sistema.config(text=mensagem, fg="#CC0000")
         messagebox.showerror("Atenção — Sistema RU UTFPR", mensagem)
 
 
 if __name__ == "__main__":
-    TelaSistemaRU().mainloop()
+    TelaUsuarioRU().mainloop()
