@@ -63,6 +63,7 @@ projeto-POCO-4A/
 Requer **Python 3.10 ou superior** (utiliza apenas bibliotecas nativas da linguagem, como `tkinter`, `json` e `subprocess`, sem necessidade de instalar pacotes externos).
 - Clonar o código na sua máquina:
    Link do repositório: https://github.com/pimentelt/projeto-POCO-4A.git
+   
 ### 1. Executar a Interface Gráfica Completa (Duas telas simultâneas)
 Para testar o fluxo completo no mesmo computador (abre a janela do Usuário e a do Caixa RU lado a lado):
 
