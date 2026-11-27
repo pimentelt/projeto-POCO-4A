@@ -1,7 +1,7 @@
 """@file interface_caixa.py
 @brief Interface gráfica exclusiva do operador do Caixa do RU (UTFPR).
 @details Lê compras do arquivo JSON ('pedidos_sessao.json'), busca por
-         Nome ou RA/ID/Código Externo, permite selecionar os itens entregues
+         Nome ou RA/ID/Código Externo, permite entrega parcial ou total por item
          e atualiza o status no JSON e no CaixaRU.
 """
 
@@ -204,7 +204,7 @@ class TelaCaixaRU(tk.Tk):
 
         tk.Button(
             barra_acoes,
-            text="Selecionar Todos",
+            text="Selecionar Pendentes",
             command=self.selecionar_todos_itens,
         ).pack(side="left")
 
@@ -296,7 +296,6 @@ class TelaCaixaRU(tk.Tk):
             )
             pedido.adicionar_item(item_obj, int(item_dict["quantidade"]))
 
-        # Mantém o mesmo código gerado na compra para que CaixaRU valide corretamente
         pedido._codigo_retirada = registro["codigo_interno"]
         pedido.registrar_pagamento(MetodoPagamento.PIX)
 
@@ -379,10 +378,17 @@ class TelaCaixaRU(tk.Tk):
     def _carregar_registro_na_tela(self, registro: dict) -> None:
         self.registro_atual = registro
         self.pedido_selecionado = self._reconstruir_pedido_backend(registro)
-        self.itens_selecionados_entrega = set(range(len(self.pedido_selecionado.itens)))
+
+        # Seleciona automaticamente apenas os itens que ainda NÃO foram entregues
+        itens_json = registro.get("itens", [])
+        self.itens_selecionados_entrega = {
+            idx
+            for idx, item_info in enumerate(itens_json)
+            if not item_info.get("entregue", registro["status"] == "retirado")
+        }
 
         tipo_id = self._rotulo_tipo_identificador(registro["perfil"])
-        status_fmt = self.pedido_selecionado.status.replace("_", " ").upper()
+        status_fmt = registro["status"].replace("_", " ").upper()
         self.rotulo_vinculo.config(
             text=(
                 f"Usuário: {registro['nome_usuario']}  |  "
@@ -395,15 +401,22 @@ class TelaCaixaRU(tk.Tk):
 
     def _renderizar_lista_itens(self) -> None:
         self.lista_itens_entrega.delete(0, tk.END)
-        if self.pedido_selecionado is None:
+        if self.pedido_selecionado is None or self.registro_atual is None:
             return
 
-        ja_retirado = self.pedido_selecionado.status == "retirado"
+        itens_json = self.registro_atual.get("itens", [])
         for idx, (item, qtd) in enumerate(self.pedido_selecionado.itens):
-            if ja_retirado:
+            ja_entregue = (
+                itens_json[idx].get("entregue", self.registro_atual["status"] == "retirado")
+                if idx < len(itens_json)
+                else False
+            )
+
+            if ja_entregue:
                 marcador = "[ENTREGUE]"
             else:
                 marcador = "[✔]" if idx in self.itens_selecionados_entrega else "[   ]"
+
             subtotal = item.preco * qtd
             self.lista_itens_entrega.insert(
                 tk.END,
@@ -411,10 +424,7 @@ class TelaCaixaRU(tk.Tk):
             )
 
     def alternar_selecao_item(self) -> None:
-        if self.pedido_selecionado is None:
-            return
-        if self.pedido_selecionado.status == "retirado":
-            self.mostrar_erro("Este pedido já foi entregue ao cliente.")
+        if self.pedido_selecionado is None or self.registro_atual is None:
             return
 
         selecao = self.lista_itens_entrega.curselection()
@@ -423,6 +433,17 @@ class TelaCaixaRU(tk.Tk):
             return
 
         idx = selecao[0]
+        itens_json = self.registro_atual.get("itens", [])
+        ja_entregue = (
+            itens_json[idx].get("entregue", self.registro_atual["status"] == "retirado")
+            if idx < len(itens_json)
+            else False
+        )
+
+        if ja_entregue:
+            self.mostrar_erro("Este item já foi entregue anteriormente ao cliente.")
+            return
+
         if idx in self.itens_selecionados_entrega:
             self.itens_selecionados_entrega.remove(idx)
         else:
@@ -432,9 +453,14 @@ class TelaCaixaRU(tk.Tk):
         self.lista_itens_entrega.selection_set(idx)
 
     def selecionar_todos_itens(self) -> None:
-        if self.pedido_selecionado is None or self.pedido_selecionado.status == "retirado":
+        if self.pedido_selecionado is None or self.registro_atual is None:
             return
-        self.itens_selecionados_entrega = set(range(len(self.pedido_selecionado.itens)))
+        itens_json = self.registro_atual.get("itens", [])
+        self.itens_selecionados_entrega = {
+            idx
+            for idx, item_info in enumerate(itens_json)
+            if not item_info.get("entregue", self.registro_atual["status"] == "retirado")
+        }
         self._renderizar_lista_itens()
 
     def _ao_selecionar_na_fila(self, _evento: tk.Event) -> None:
@@ -452,34 +478,54 @@ class TelaCaixaRU(tk.Tk):
             if self.pedido_selecionado is None or self.registro_atual is None:
                 return
 
-        if self.pedido_selecionado.status == "retirado":
-            self.mostrar_erro("Este pedido já foi retirado anteriormente.")
+        if self.registro_atual["status"] == "retirado":
+            self.mostrar_erro("Todos os itens deste pedido já foram entregues.")
             return
 
         if not self.itens_selecionados_entrega:
-            self.mostrar_erro("Marque pelo menos um item da compra para entregar ao cliente.")
+            self.mostrar_erro("Marque pelo menos um item pendente para entregar ao cliente.")
             return
 
-        if len(self.itens_selecionados_entrega) < len(self.pedido_selecionado.itens):
+        itens_json = self.registro_atual.get("itens", [])
+        pendentes_antes = [
+            idx
+            for idx, item_info in enumerate(itens_json)
+            if not item_info.get("entregue", False)
+        ]
+
+        if len(self.itens_selecionados_entrega) < len(pendentes_antes):
             prosseguir = messagebox.askyesno(
                 "Entrega Parcial",
-                f"Apenas {len(self.itens_selecionados_entrega)} de {len(self.pedido_selecionado.itens)} "
-                f"item(ns) foram marcados.\nDeseja confirmar a entrega agora?",
+                f"Você selecionou {len(self.itens_selecionados_entrega)} de {len(pendentes_antes)} "
+                f"item(ns) pendente(s).\nOs demais itens continuarão disponíveis para retirada depois.\n\n"
+                f"Deseja confirmar a entrega parcial agora?",
             )
             if not prosseguir:
                 return
 
         try:
-            # Valida usando o código interno vinculado ao Pedido no back_end
-            self.caixa.confirmar_retirada(
-                self.pedido_selecionado, self.pedido_selecionado.codigo_retirada
-            )
+            # Marca apenas os itens selecionados como entregues
+            for idx in self.itens_selecionados_entrega:
+                if idx < len(itens_json):
+                    itens_json[idx]["entregue"] = True
 
-            # Atualiza o status no JSON
+            # Verifica se ainda restam itens pendentes neste pedido
+            todos_entregues = all(item_info.get("entregue", False) for item_info in itens_json)
+
+            if todos_entregues:
+                self.caixa.confirmar_retirada(
+                    self.pedido_selecionado, self.pedido_selecionado.codigo_retirada
+                )
+                novo_status = "retirado"
+            else:
+                novo_status = "retirada_parcial"
+
             for reg in self.registros_pedidos:
                 if reg["id_pedido"] == self.registro_atual["id_pedido"]:
-                    reg["status"] = "retirado"
+                    reg["itens"] = itens_json
+                    reg["status"] = novo_status
                     self.registro_atual = reg
+
             self._salvar_todos_registros_json()
 
             tipo_id = self._rotulo_tipo_identificador(self.registro_atual["perfil"])
@@ -493,16 +539,17 @@ class TelaCaixaRU(tk.Tk):
             self.campo_busca.delete(0, tk.END)
 
             self.rotulo_status.config(
-                text=f"Entrega confirmada para {self.registro_atual['nome_usuario']} "
-                     f"({tipo_id}: {self.registro_atual['ra_id_codigo']})!",
+                text=f"Entrega registrada para {self.registro_atual['nome_usuario']} "
+                     f"({tipo_id}: {self.registro_atual['ra_id_codigo']}) — Status: {novo_status.replace('_', ' ').upper()}.",
                 fg="#006600",
             )
             messagebox.showinfo(
-                "Retirada Liberada — Caixa RU",
-                f"Refeição entregue com sucesso!\n\n"
+                "Entrega Confirmada — Caixa RU",
+                f"Itens liberados com sucesso!\n\n"
                 f"Usuário: {self.registro_atual['nome_usuario']}\n"
-                f"{tipo_id}: {self.registro_atual['ra_id_codigo']}\n\n"
-                f"Produtos Entregues:\n{itens_entregues}",
+                f"{tipo_id}: {self.registro_atual['ra_id_codigo']}\n"
+                f"Status do Pedido: {novo_status.replace('_', ' ').upper()}\n\n"
+                f"Produtos Entregues Agora:\n{itens_entregues}",
             )
         except ValueError as erro:
             self.mostrar_erro(str(erro))

@@ -1,0 +1,64 @@
+[
+  {
+    "id_pedido": 1,
+    "perfil": "Aluno",
+    "nome_usuario": "Érika Fernanda Santos de Souza",
+    "email": "erika@gmail.com",
+    "ra_id_codigo": "1234567",
+    "codigo_interno": "ALUNO-1234567-E517",
+    "valor_total": 24.0,
+    "metodo_pagamento": "Pix",
+    "status": "retirado",
+    "itens": [
+      {
+        "id_item": 1,
+        "nome": "Prato do Dia",
+        "preco": 12.5,
+        "quantidade": 1
+      },
+      {
+        "id_item": 9,
+        "nome": "Refrigerante Lata (Coca, Fanta, Guaraná)",
+        "preco": 5.0,
+        "quantidade": 1
+      },
+      {
+        "id_item": 4,
+        "nome": "Salgados Assados",
+        "preco": 6.5,
+        "quantidade": 1
+      }
+    ]
+  },
+  {
+    "id_pedido": 2,
+    "perfil": "Aluno",
+    "nome_usuario": "erika",
+    "email": "erika@gmail.com",
+    "ra_id_codigo": "1234567",
+    "codigo_interno": "ALUNO-1234567-A847",
+    "valor_total": 22.5,
+    "metodo_pagamento": "Pix",
+    "status": "retirado",
+    "itens": [
+      {
+        "id_item": 1,
+        "nome": "Prato do Dia",
+        "preco": 12.5,
+        "quantidade": 1
+      },
+      {
+        "id_item": 5,
+        "nome": "Salgados Fritos",
+        "preco": 5.0,
+        "quantidade": 1
+      },
+      {
+        "id_item": 9,
+        "nome": "Refrigerante Lata (Coca, Fanta, Guaraná)",
+        "preco": 5.0,
+        "quantidade": 1
+      }
+    ]
+  }
+]
