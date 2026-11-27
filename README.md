@@ -5,6 +5,9 @@ Projeto acadêmico em Python para modelar um sistema de pedidos, pagamento e ret
 > **Protótipo acadêmico:** este projeto demonstra conceitos de Programação Orientada a Objetos (POO) aplicados a uma arquitetura em camadas (`back_end` e `interfece_grafica`). Não se conecta a instituições bancárias, PIX ou operadoras de cartão reais.
 
 ---
+## 1. Definição do Trio 
+
+- Membros: Érika Fernanda Santos de Souza, Emilly de Oliveira Siqueira e Tarsila Paiva Pimentel
 
 ## Proposta e Funcionamento
 
@@ -58,7 +61,8 @@ projeto-POCO-4A/
 ## Como Executar
 
 Requer **Python 3.10 ou superior** (utiliza apenas bibliotecas nativas da linguagem, como `tkinter`, `json` e `subprocess`, sem necessidade de instalar pacotes externos).
-
+- Clonar o código na sua máquina:
+   Link do repositório: https://github.com/pimentelt/projeto-POCO-4A.git
 ### 1. Executar a Interface Gráfica Completa (Duas telas simultâneas)
 Para testar o fluxo completo no mesmo computador (abre a janela do Usuário e a do Caixa RU lado a lado):
 
