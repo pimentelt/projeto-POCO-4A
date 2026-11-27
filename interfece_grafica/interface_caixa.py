@@ -1,7 +1,8 @@
 """@file interface_caixa.py
 @brief Interface gráfica exclusiva do operador do Caixa do RU (UTFPR).
 @details Lê o código da compra ou o RA/ID/Código Externo do cliente, exibe o vínculo
-         cadastral, lista os produtos adquiridos e permite selecionar os itens entregues.
+         cadastral, lista os produtos adquiridos, permite selecionar os itens entregues
+         e atualiza a fila de compras automaticamente a cada 15 segundos.
 """
 
 import json
@@ -21,6 +22,7 @@ from back_end.pedidos import ItemCardapio, MetodoPagamento, Pedido
 from back_end.usuarios import Aluno, Externo, Servidor, Usuario
 
 ARQUIVO_SINCRONIZACAO = os.path.join(RAIZ_PROJETO, "pedidos_sessao.json")
+INTERVALO_ATUALIZACAO_MS = 15000  # 15 segundos
 
 
 class TelaCaixaRU(tk.Tk):
@@ -45,9 +47,20 @@ class TelaCaixaRU(tk.Tk):
         self._montar_cabecalho()
         self._montar_area_caixa()
         self._montar_rodape()
+
         self.atualizar_fila_sessao()
+        self._agendar_atualizacao_automatica()
 
         self.bind("<Configure>", self._ao_redimensionar_janela)
+
+    def _agendar_atualizacao_automatica(self) -> None:
+        """@brief Agenda a próxima leitura automática da fila de pedidos em 15 segundos."""
+        self.after(INTERVALO_ATUALIZACAO_MS, self._executar_atualizacao_automatica)
+
+    def _executar_atualizacao_automatica(self) -> None:
+        """@brief Atualiza a fila de compras sem interromper o pedido em conferência."""
+        self.atualizar_fila_sessao(preservar_selecao=True)
+        self._agendar_atualizacao_automatica()
 
     def _configurar_geometria_adaptativa(self) -> None:
         largura_aparelho = self.winfo_screenwidth()
@@ -211,7 +224,7 @@ class TelaCaixaRU(tk.Tk):
         # 3. FILA DE COMPRAS REGISTRADAS
         quadro_fila = tk.LabelFrame(
             container,
-            text=" 3. Compras Recebidas no Sistema (Clique para conferir) ",
+            text=" 3. Compras Recebidas no Sistema (Atualiza a cada 15s — Clique para conferir) ",
             font=("Arial", 9, "bold"),
             padx=10,
             pady=6,
@@ -225,8 +238,8 @@ class TelaCaixaRU(tk.Tk):
 
         tk.Button(
             quadro_fila,
-            text="Atualizar Lista de Compras",
-            command=self.atualizar_fila_sessao,
+            text="Atualizar Agora",
+            command=lambda: self.atualizar_fila_sessao(preservar_selecao=True),
         ).grid(row=0, column=1, sticky="ns", padx=(8, 0))
 
     def _montar_rodape(self) -> None:
@@ -236,7 +249,7 @@ class TelaCaixaRU(tk.Tk):
 
         self.rotulo_status = tk.Label(
             painel_inferior,
-            text="Caixa pronto. Leia o código da compra ou o RA/ID do cliente.",
+            text="Caixa pronto (sincronização automática a cada 15s). Leia o código da compra ou o RA/ID.",
             fg="#333333",
             anchor="w",
             justify="left",
@@ -279,9 +292,8 @@ class TelaCaixaRU(tk.Tk):
             )
             pedido.adicionar_item(item_obj, int(item_dict["quantidade"]))
 
-        # Sincroniza o código de retirada e o estado pago com a camada CaixaRU
-        pedido.codigo_retirada = registro["codigo_retirada"]
-        if registro["status"] in ("pago", "retirado"):
+        pedido._codigo_retirada = registro["codigo_retirada"]
+        if registro["status"] in ("pago", "retirado", "aguardando_retirada"):
             self.caixa.registrar_pagamento_pedido(
                 pedido, MetodoPagamento.PIX, pedido.valor_total
             )
@@ -290,8 +302,16 @@ class TelaCaixaRU(tk.Tk):
 
         return pedido
 
-    def atualizar_fila_sessao(self) -> None:
+    def atualizar_fila_sessao(self, preservar_selecao: bool = False) -> None:
         """@brief Carrega as compras registradas pela interface do Usuário."""
+        codigo_selecionado_antes = None
+        if preservar_selecao:
+            selecao_atual = self.lista_fila_compras.curselection()
+            if selecao_atual and selecao_atual[0] < len(self.registros_pedidos):
+                codigo_selecionado_antes = self.registros_pedidos[selecao_atual[0]].get(
+                    "codigo_retirada"
+                )
+
         self.registros_pedidos = []
         if os.path.exists(ARQUIVO_SINCRONIZACAO):
             try:
@@ -301,7 +321,9 @@ class TelaCaixaRU(tk.Tk):
                 self.registros_pedidos = []
 
         self.lista_fila_compras.delete(0, tk.END)
-        for reg in self.registros_pedidos:
+        indice_para_restaurar = None
+
+        for idx, reg in enumerate(self.registros_pedidos):
             status_fmt = reg["status"].replace("_", " ").upper()
             usr = reg["usuario"]
             self.lista_fila_compras.insert(
@@ -309,10 +331,15 @@ class TelaCaixaRU(tk.Tk):
                 f"#{int(reg['id_pedido']):02d} | Cód: {reg['codigo_retirada']} | "
                 f"{usr['nome']} ({usr['vinculo']}) | R$ {reg['valor_total']:.2f} [{status_fmt}]",
             )
+            if codigo_selecionado_antes and reg.get("codigo_retirada") == codigo_selecionado_antes:
+                indice_para_restaurar = idx
+
+        if indice_para_restaurar is not None:
+            self.lista_fila_compras.selection_set(indice_para_restaurar)
 
     def buscar_pedido(self) -> None:
         """@brief Busca a compra pelo Código da Compra ou pelo RA / ID / Código Externo."""
-        self.atualizar_fila_sessao()
+        self.atualizar_fila_sessao(preservar_selecao=True)
         termo = self.campo_busca.get().strip().upper()
         if not termo:
             self.mostrar_erro("Digite ou leia o Código da Compra ou o RA / ID / Código Externo.")
@@ -433,14 +460,12 @@ class TelaCaixaRU(tk.Tk):
         codigo_informado = (
             self.campo_busca.get().strip() or self.pedido_selecionado.codigo_retirada
         )
-        # Se o operador buscou pelo RA/ID, valida usando o código vinculado ao pedido
         if codigo_informado.upper() != self.pedido_selecionado.codigo_retirada.upper():
             codigo_informado = self.pedido_selecionado.codigo_retirada
 
         try:
             self.caixa.confirmar_retirada(self.pedido_selecionado, codigo_informado)
 
-            # Atualiza o status no arquivo compartilhado
             for reg in self.registros_pedidos:
                 if reg["codigo_retirada"] == self.pedido_selecionado.codigo_retirada:
                     reg["status"] = self.pedido_selecionado.status
@@ -453,7 +478,7 @@ class TelaCaixaRU(tk.Tk):
                 for i in sorted(self.itens_selecionados_entrega)
             )
 
-            self.atualizar_fila_sessao()
+            self.atualizar_fila_sessao(preservar_selecao=True)
             self._carregar_registro_na_tela(self.registro_atual)
             self.campo_busca.delete(0, tk.END)
 
